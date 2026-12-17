@@ -17,7 +17,7 @@ From the repository root:
 Copy-Item .env.example .env
 ```
 
-`.env` is gitignored. Variable names are listed in `.env.example`. The application reads `APP_ENV`, `LOG_LEVEL`, `DATABASE_URL`, `REDIS_URL`, `CELERY_BROKER_URL`, `CELERY_RESULT_BACKEND`, and `DEPENDENCY_CHECK_TIMEOUT_SECONDS`. `DATABASE_URL` must use the `postgresql+asyncpg` scheme. `APP_ENV=production` refuses URLs that still contain `change-me`, `local-dev-only`, or `example`.
+`.env` is gitignored. Variable names are listed in `.env.example`. The application reads `APP_ENV`, `LOG_LEVEL`, `DATABASE_URL`, `MIGRATION_DATABASE_URL`, `REDIS_URL`, `CELERY_BROKER_URL`, `CELERY_RESULT_BACKEND`, and `DEPENDENCY_CHECK_TIMEOUT_SECONDS`. Both database URLs must use the `postgresql+asyncpg` scheme. `DATABASE_URL` logs in as `rag_app`, which is not a superuser. `MIGRATION_DATABASE_URL` is the table owner and is used only by Alembic. `APP_ENV=production` refuses URLs that still contain `change-me`, `local-dev-only`, or `example`.
 
 The running API does not read `X-Organization-Id`. Tenant scope will come from an authenticated session. Migration `0001_rls_foundation` adds `current_organization_id()` for later row-level security policies.
 

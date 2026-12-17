@@ -20,7 +20,7 @@ from app.modules.documents.validation import (
     validate_optional_range,
 )
 from app.modules.ingestion.orm import IngestionJobRow
-from app.modules.ingestion.status import JobStatus, validate_job
+from app.modules.ingestion.status import JobStatus, validate_job, validate_job_for_document
 
 
 class DocumentLifecycleService:
@@ -76,6 +76,8 @@ class DocumentLifecycleService:
             error_message=error_message,
             ready_at=ready_at,
         )
+        if previous is DocumentStatus.FAILED and state.status is DocumentStatus.CHUNKING:
+            await self._repository.clear_chunks(session, row)
         await self._repository.apply_state(
             session,
             row,
@@ -154,6 +156,8 @@ class DocumentLifecycleService:
             attempt=attempt,
             error_message=error_message,
         )
+        document = await self._repository.lock_document(session, organization_id, document_id)
+        validate_job_for_document(_state_of(document), stage=stage, attempt=attempt)
         started, finished = _job_times(status, started_at, finished_at)
         if celery_task_id is not None and (
             not isinstance(celery_task_id, str) or not celery_task_id.strip()

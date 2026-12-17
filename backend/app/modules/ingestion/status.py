@@ -3,7 +3,7 @@
 from enum import StrEnum
 
 from app.modules.documents.errors import DocumentError
-from app.modules.documents.lifecycle import RETRYABLE_STATUSES, DocumentStatus
+from app.modules.documents.lifecycle import RETRYABLE_STATUSES, DocumentState, DocumentStatus
 from app.modules.documents.limits import ERROR_MESSAGE_MAX_CHARS
 
 
@@ -39,3 +39,22 @@ def validate_job(
     if error_message is not None:
         raise DocumentError("invalid_job", "Only a failed job records an error message.")
     return None
+
+
+def validate_job_for_document(
+    state: DocumentState,
+    *,
+    stage: DocumentStatus,
+    attempt: int,
+) -> None:
+    """A job records the document's active stage and the same attempt number.
+
+    While the document is failed, the active stage is the recorded error stage.
+    Attempt 0 means processing has not started, so no job row is valid yet.
+    """
+
+    expected = state.error_stage if state.status is DocumentStatus.FAILED else state.status
+    if stage is not expected:
+        raise DocumentError("invalid_job", "Job stage does not match the document stage.")
+    if state.attempt_count < 1 or attempt != state.attempt_count:
+        raise DocumentError("invalid_job", "Job attempt does not match the document attempt.")

@@ -18,7 +18,8 @@ BACKEND_ROOT = Path(__file__).resolve().parents[2]
 @pytest.fixture(scope="module")
 def services_ready() -> None:
     async def probe() -> None:
-        engine = create_engine(get_settings())
+        # The application login does not exist until migrations run.
+        engine = create_engine(get_settings(), migration=True)
         client = Redis.from_url(str(get_settings().redis_url), socket_connect_timeout=1)
         try:
             async with engine.connect() as connection:

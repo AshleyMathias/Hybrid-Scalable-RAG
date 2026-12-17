@@ -184,7 +184,23 @@ ingestion_jobs
   error_message       text null
 ```
 
-One document has many job attempts. The document row is the user-facing state. The job row is the operator-facing history.
+One document has many job attempts. The document row is the user-facing state. The job row is the operator-facing history. A job's `stage` is the document's current status, or `error_stage` while the document is `failed`. Its `attempt` is that document's `attempt_count`. Attempt 0 means processing has not started, so no job row is valid yet.
+
+A retry that returns the document to `chunking` deletes that document's chunk rows in the same transaction and resets `chunk_count` and `index_version`. Embedding and indexing retries keep the chunk rows.
+
+```text
+outbox_events
+  id                  uuid pk
+  organization_id     uuid not null
+  aggregate_type      text not null
+  aggregate_id        uuid not null
+  event_type          text not null
+  payload             jsonb not null
+  created_at          timestamptz not null
+  published_at        timestamptz null
+```
+
+Creating a document or changing its status inserts one `outbox_events` row in the same transaction. `published_at` stays null until a later dispatcher publishes the event. The request path does not publish to the broker before commit. If the transaction rolls back, the document change and the event both disappear. Loss of the broker is still an outage for new work, not a split between PostgreSQL and a task that was sent too early.
 
 ### 3.6 Query analytics
 
@@ -298,7 +314,7 @@ using (organization_id = current_setting('app.organization_id')::uuid)
 with check (organization_id = current_setting('app.organization_id')::uuid)
 ```
 
-The application role does not own the tables and does not have `BYPASSRLS`. Migrations run as a separate role.
+The application logs in as `rag_app`. That role does not own the tables and does not have `BYPASSRLS`. Migrations log in as a separate owner role.
 
 Each request transaction executes:
 
@@ -367,7 +383,7 @@ Every search is a `bool` query with filters on organization, knowledge base, and
 
 ## 7. Redis
 
-Redis is not the system of record. Loss of cache keys is safe. Loss of the Celery broker is an outage for new ingestion, not silent data loss, because job intent is also the document status in PostgreSQL. On broker loss, a reconciler (periodic task) re-queues documents stuck in `uploaded` or a running stage past a timeout. That reconciler is part of the ingestion design, not an afterthought.
+Redis is not the system of record. Loss of cache keys is safe. Loss of the Celery broker is an outage for new ingestion, not silent data loss. The committed document status and the unpublished `outbox_events` row are the record of intent. A dispatcher publishes only after commit. On broker loss, a reconciler (periodic task) re-queues documents stuck in `uploaded` or a running stage past a timeout, using those rows rather than assuming a task was sent. That reconciler is part of the ingestion design, not an afterthought.
 
 Key shapes:
 

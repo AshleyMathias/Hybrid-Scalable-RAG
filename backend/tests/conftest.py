@@ -5,6 +5,10 @@ import os
 os.environ.setdefault("APP_ENV", "test")
 os.environ.setdefault(
     "DATABASE_URL",
+    "postgresql+asyncpg://rag_app:local-dev-only-change-me@localhost:5436/rag",
+)
+os.environ.setdefault(
+    "MIGRATION_DATABASE_URL",
     "postgresql+asyncpg://rag:local-dev-only-change-me@localhost:5436/rag",
 )
 os.environ.setdefault("REDIS_URL", "redis://localhost:6380/0")

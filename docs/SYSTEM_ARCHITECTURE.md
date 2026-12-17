@@ -175,7 +175,9 @@ presigned upload or streamed upload
   → document row: ready
 ```
 
-Workers checkpoint the last completed stage on the document and job row. A retry resumes at the failed stage. Upserts use chunk id as the point id and document id in both indexes, so a replay does not create duplicates.
+Workers checkpoint the last completed stage on the document and job row. A retry resumes at the failed stage. Returning to `chunking` deletes that document's chunk rows in the same transaction, so the replay can write the same chunk indexes again. Embedding and indexing retries keep the rows. Upserts use chunk id as the point id and document id in both indexes, so a replay does not create duplicates.
+
+The document change and one `outbox_events` row commit together. `published_at` stays null until a dispatcher publishes it. The request path does not enqueue Celery before that commit. See the database design for the outbox columns.
 
 A document is queryable only when its chunks are on the knowledge base’s published index version and both index flags are set. Partial worker success stays invisible to search.
 

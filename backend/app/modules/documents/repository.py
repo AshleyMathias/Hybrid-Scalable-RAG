@@ -3,7 +3,7 @@
 from datetime import datetime
 from uuid import UUID, uuid4
 
-from sqlalchemy import select
+from sqlalchemy import delete, select
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -105,6 +105,35 @@ class DocumentRepository:
             created_at=changed_at,
         )
         await self._flush(session)
+
+    async def clear_chunks(self, session: AsyncSession, row: DocumentRow) -> None:
+        """Remove chunk rows left by a failed chunking attempt.
+
+        Parent links use ON DELETE RESTRICT, so leaves are deleted before
+        the chunks they reference. The document's inventory is reset with them.
+        """
+
+        await self.scope(session, row.organization_id)
+        for _ in range(1000):
+            referenced = select(ChunkRow.parent_chunk_id).where(
+                ChunkRow.document_id == row.id,
+                ChunkRow.parent_chunk_id.is_not(None),
+            )
+            result = await session.execute(
+                delete(ChunkRow).where(
+                    ChunkRow.document_id == row.id,
+                    ChunkRow.id.not_in(referenced),
+                )
+            )
+            if result.rowcount == 0:
+                break
+        else:
+            raise DocumentError(
+                "constraint_violation",
+                "Chunk parent links could not be cleared.",
+            )
+        row.chunk_count = 0
+        row.index_version = None
 
     async def add_chunk(
         self,

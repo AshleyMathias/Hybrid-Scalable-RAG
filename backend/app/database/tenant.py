@@ -17,9 +17,10 @@ APPLICATION_ROLE = "rag_app"
 
 
 async def assume_application_role(session: AsyncSession) -> None:
-    """Use the non-owner role for the rest of this transaction.
+    """Use rag_app for the rest of this transaction.
 
-    The migration role is a superuser and bypasses row-level security.
+    The application logs in as rag_app. This remains so a migration-owner
+    connection cannot bypass row-level security inside a repository call.
     SET LOCAL resets at commit, so a pooled connection cannot keep the role.
     """
 

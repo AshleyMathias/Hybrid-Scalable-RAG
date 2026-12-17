@@ -17,7 +17,7 @@ from app.database.session import create_engine, create_session_factory
 from app.modules.documents.errors import DocumentError
 from app.modules.documents.lifecycle import DocumentStatus
 from app.modules.documents.limits import CHUNK_TEXT_MAX_CHARS
-from app.modules.documents.orm import DocumentRow
+from app.modules.documents.orm import ChunkRow, DocumentRow
 from app.modules.documents.repository import DocumentRepository
 from app.modules.documents.service import DocumentLifecycleService
 from app.modules.identity.orm import OrganizationRow, UserRow
@@ -49,45 +49,51 @@ async def sessions(services_ready: None) -> AsyncIterator[async_sessionmaker[Asy
 
 
 async def _seed(factory: async_sessionmaker[AsyncSession], name: str) -> Tenant:
+    del factory
     now = datetime.now(UTC)
     organization_id = uuid4()
     user_id = uuid4()
     knowledge_base_id = uuid4()
-    async with factory() as session, session.begin():
-        session.add(OrganizationRow(id=organization_id, name=name, created_at=now))
-        session.add(
-            UserRow(
-                id=user_id,
-                email=f"{user_id}@example.com",
-                password_hash="test-hash",
-                display_name=name,
-                created_at=now,
+    owner = create_engine(get_settings(), migration=True)
+    owner_sessions = create_session_factory(owner)
+    try:
+        async with owner_sessions() as session, session.begin():
+            session.add(OrganizationRow(id=organization_id, name=name, created_at=now))
+            session.add(
+                UserRow(
+                    id=user_id,
+                    email=f"{user_id}@example.com",
+                    password_hash="test-hash",
+                    display_name=name,
+                    created_at=now,
+                )
             )
-        )
-        session.add(
-            KnowledgeBaseRow(
-                id=knowledge_base_id,
-                organization_id=organization_id,
-                name=name,
-                description="",
-                status="active",
-                embedding_model="sentence-transformers/all-MiniLM-L6-v2",
-                embedding_dimension=384,
-                reranker_model="cross-encoder/ms-marco-MiniLM-L-6-v2",
-                chunk_strategy="structure_window",
-                chunk_tokens=400,
-                chunk_overlap=50,
-                dense_top_n=100,
-                bm25_top_n=100,
-                final_top_k=5,
-                rrf_k=60,
-                context_token_budget=2000,
-                generation_enabled=False,
-                published_index_version=0,
-                created_at=now,
-                updated_at=now,
+            session.add(
+                KnowledgeBaseRow(
+                    id=knowledge_base_id,
+                    organization_id=organization_id,
+                    name=name,
+                    description="",
+                    status="active",
+                    embedding_model="sentence-transformers/all-MiniLM-L6-v2",
+                    embedding_dimension=384,
+                    reranker_model="cross-encoder/ms-marco-MiniLM-L-6-v2",
+                    chunk_strategy="structure_window",
+                    chunk_tokens=400,
+                    chunk_overlap=50,
+                    dense_top_n=100,
+                    bm25_top_n=100,
+                    final_top_k=5,
+                    rrf_k=60,
+                    context_token_budget=2000,
+                    generation_enabled=False,
+                    published_index_version=0,
+                    created_at=now,
+                    updated_at=now,
+                )
             )
-        )
+    finally:
+        await owner.dispose()
     return Tenant(organization_id, user_id, knowledge_base_id)
 
 
@@ -190,6 +196,7 @@ async def test_invalid_transition_does_not_append_an_outbox_event(
             )
     assert caught.value.code == "invalid_transition"
     async with sessions() as session, session.begin():
+        await DocumentRepository().scope(session, tenant.organization_id)
         stored = await session.get(DocumentRow, document.id)
         events = (await session.execute(select(OutboxEventRow))).scalars().all()
     assert stored is not None
@@ -297,8 +304,10 @@ async def test_database_rejects_orphan_and_oversized_chunks(
         )
         """
     )
+    repository = DocumentRepository()
     with pytest.raises(DBAPIError) as missing:
         async with sessions() as session, session.begin():
+            await repository.scope(session, tenant.organization_id)
             await session.execute(
                 insert,
                 {
@@ -312,6 +321,7 @@ async def test_database_rejects_orphan_and_oversized_chunks(
     assert getattr(missing.value.orig, "sqlstate", None) == "23503"
     with pytest.raises(DBAPIError) as oversized:
         async with sessions() as session, session.begin():
+            await repository.scope(session, tenant.organization_id)
             await session.execute(
                 insert,
                 {
@@ -409,6 +419,7 @@ async def test_document_and_outbox_roll_back_together(
             )
             raise RuntimeError("rollback")
     async with sessions() as session, session.begin():
+        await DocumentRepository().scope(session, tenant.organization_id)
         documents = await session.scalar(
             select(func.count())
             .select_from(DocumentRow)
@@ -436,6 +447,124 @@ async def test_committed_create_writes_an_unpublished_outbox_event(
     assert matched[0].published_at is None
     assert matched[0].event_type == "document.created"
     assert matched[0].payload["to_status"] == DocumentStatus.PENDING_UPLOAD.value
+
+
+@pytest.mark.asyncio
+async def test_retry_from_chunking_drops_stale_chunks(
+    sessions: async_sessionmaker[AsyncSession],
+) -> None:
+    tenant = await _seed(sessions, f"stale-{uuid4()}")
+    document = await _create(sessions, tenant)
+    await _to_chunking(sessions, tenant, document.id)
+    async with sessions() as session, session.begin():
+        service = DocumentLifecycleService()
+        parent = await service.add_chunk(
+            session,
+            organization_id=tenant.organization_id,
+            document_id=document.id,
+            index_version=3,
+            chunk_index=0,
+            text="parent",
+            token_count=1,
+        )
+        await service.add_chunk(
+            session,
+            organization_id=tenant.organization_id,
+            document_id=document.id,
+            index_version=3,
+            chunk_index=1,
+            text="child",
+            token_count=1,
+            parent_chunk_id=parent.id,
+        )
+    async with sessions() as session, session.begin():
+        service = DocumentLifecycleService()
+        await service.transition(
+            session,
+            organization_id=tenant.organization_id,
+            document_id=document.id,
+            target=DocumentStatus.FAILED,
+            error_message="chunk window failed",
+        )
+        await service.transition(
+            session,
+            organization_id=tenant.organization_id,
+            document_id=document.id,
+            target=DocumentStatus.CHUNKING,
+        )
+    async with sessions() as session, session.begin():
+        await DocumentRepository().scope(session, tenant.organization_id)
+        remaining = await session.scalar(
+            select(func.count()).select_from(ChunkRow).where(ChunkRow.document_id == document.id)
+        )
+        stored = await session.get(DocumentRow, document.id)
+    assert remaining == 0
+    assert stored is not None
+    assert stored.chunk_count == 0
+    assert stored.index_version is None
+    assert stored.status == DocumentStatus.CHUNKING.value
+    async with sessions() as session, session.begin():
+        rewritten = await DocumentLifecycleService().add_chunk(
+            session,
+            organization_id=tenant.organization_id,
+            document_id=document.id,
+            index_version=4,
+            chunk_index=0,
+            text="rewritten",
+            token_count=1,
+        )
+    assert rewritten.chunk_index == 0
+    assert rewritten.text == "rewritten"
+
+
+@pytest.mark.asyncio
+async def test_job_must_match_document_stage_and_attempt(
+    sessions: async_sessionmaker[AsyncSession],
+) -> None:
+    tenant = await _seed(sessions, f"job-{uuid4()}")
+    document = await _create(sessions, tenant)
+    await _to_chunking(sessions, tenant, document.id)
+    with pytest.raises(DocumentError) as wrong_stage:
+        async with sessions() as session, session.begin():
+            await DocumentLifecycleService().record_job(
+                session,
+                organization_id=tenant.organization_id,
+                document_id=document.id,
+                stage=DocumentStatus.PARSING,
+                status=JobStatus.QUEUED,
+                attempt=1,
+            )
+    assert wrong_stage.value.code == "invalid_job"
+    with pytest.raises(DocumentError) as wrong_attempt:
+        async with sessions() as session, session.begin():
+            await DocumentLifecycleService().record_job(
+                session,
+                organization_id=tenant.organization_id,
+                document_id=document.id,
+                stage=DocumentStatus.CHUNKING,
+                status=JobStatus.QUEUED,
+                attempt=2,
+            )
+    assert wrong_attempt.value.code == "invalid_job"
+
+
+@pytest.mark.asyncio
+async def test_application_connection_is_not_a_superuser(
+    sessions: async_sessionmaker[AsyncSession],
+) -> None:
+    async with sessions() as session, session.begin():
+        row = (
+            await session.execute(
+                text(
+                    """
+                    SELECT current_user, rolsuper, rolbypassrls
+                    FROM pg_roles
+                    WHERE rolname = current_user
+                    """
+                )
+            )
+        ).one()
+    assert row == ("rag_app", False, False)
 
 
 def test_migration_downgrade_and_upgrade_round_trip(services_ready: None) -> None:

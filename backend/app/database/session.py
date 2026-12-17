@@ -12,9 +12,12 @@ from sqlalchemy.ext.asyncio import (
 from app.core.config import Settings
 
 
-def create_engine(settings: Settings) -> AsyncEngine:
+def create_engine(settings: Settings, *, migration: bool = False) -> AsyncEngine:
+    """Open the application pool, or the migration owner when `migration` is set."""
+
+    url = settings.migration_database_url if migration else settings.database_url
     return create_async_engine(
-        str(settings.database_url),
+        str(url),
         pool_pre_ping=True,
         pool_size=5,
         max_overflow=10,

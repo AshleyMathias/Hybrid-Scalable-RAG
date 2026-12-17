@@ -25,6 +25,7 @@ class Settings(BaseSettings):
     environment: Environment = Field(alias="APP_ENV")
     log_level: LogLevel = Field(default="INFO", alias="LOG_LEVEL")
     database_url: PostgresDsn = Field(alias="DATABASE_URL")
+    migration_database_url: PostgresDsn = Field(alias="MIGRATION_DATABASE_URL")
     redis_url: RedisDsn = Field(alias="REDIS_URL")
     celery_broker_url: RedisDsn = Field(alias="CELERY_BROKER_URL")
     celery_result_backend: RedisDsn = Field(alias="CELERY_RESULT_BACKEND")
@@ -36,11 +37,11 @@ class Settings(BaseSettings):
     )
     service_name: str = "hybrid-scalable-rag"
 
-    @field_validator("database_url")
+    @field_validator("database_url", "migration_database_url")
     @classmethod
     def database_url_must_use_asyncpg(cls, value: PostgresDsn) -> PostgresDsn:
         if value.scheme != "postgresql+asyncpg":
-            raise ValueError("DATABASE_URL must use the postgresql+asyncpg driver")
+            raise ValueError("database URLs must use the postgresql+asyncpg driver")
         return value
 
     @model_validator(mode="after")
@@ -50,6 +51,7 @@ class Settings(BaseSettings):
         rendered = " ".join(
             (
                 str(self.database_url),
+                str(self.migration_database_url),
                 str(self.redis_url),
                 str(self.celery_broker_url),
                 str(self.celery_result_backend),

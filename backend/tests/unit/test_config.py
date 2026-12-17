@@ -37,7 +37,8 @@ def test_production_rejects_placeholder_database_url() -> None:
 def test_production_accepts_non_placeholder_urls() -> None:
     settings = make_settings(
         environment="production",
-        database_url="postgresql+asyncpg://rag:real-secret@db.internal:5432/rag",
+        database_url="postgresql+asyncpg://rag_app:real-secret@db.internal:5432/rag",
+        migration_database_url="postgresql+asyncpg://rag:real-secret@db.internal:5432/rag",
         redis_url="redis://:real-secret@redis.internal:6379/0",
         celery_broker_url="redis://:real-secret@redis.internal:6379/1",
         celery_result_backend="redis://:real-secret@redis.internal:6379/2",
