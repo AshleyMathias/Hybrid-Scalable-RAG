@@ -15,7 +15,12 @@ from app.core.config import Settings
 def create_engine(settings: Settings, *, migration: bool = False) -> AsyncEngine:
     """Open the application pool, or the migration owner when `migration` is set."""
 
-    url = settings.migration_database_url if migration else settings.database_url
+    if migration:
+        if settings.migration_database_url is None:
+            raise RuntimeError("MIGRATION_DATABASE_URL is required for migrations.")
+        url = settings.migration_database_url
+    else:
+        url = settings.database_url
     return create_async_engine(
         str(url),
         pool_pre_ping=True,

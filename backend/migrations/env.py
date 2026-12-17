@@ -1,4 +1,4 @@
-"""Alembic environment. The database URL is taken from application settings."""
+"""Alembic environment. Migrations connect with MIGRATION_DATABASE_URL."""
 
 import asyncio
 from logging.config import fileConfig
@@ -32,12 +32,21 @@ if config.config_file_name is not None:
 target_metadata = Base.metadata
 if not _REGISTERED_TABLES:
     raise RuntimeError("Document tables were not imported.")
-config.set_main_option("sqlalchemy.url", str(get_settings().migration_database_url))
+
+
+def _migration_database_url() -> str:
+    url = get_settings().migration_database_url
+    if url is None:
+        raise RuntimeError("MIGRATION_DATABASE_URL is required for migrations.")
+    return str(url)
+
+
+config.set_main_option("sqlalchemy.url", _migration_database_url())
 
 
 def run_migrations_offline() -> None:
     context.configure(
-        url=str(get_settings().migration_database_url),
+        url=_migration_database_url(),
         target_metadata=target_metadata,
         literal_binds=True,
         dialect_opts={"paramstyle": "named"},

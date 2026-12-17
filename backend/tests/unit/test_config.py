@@ -46,6 +46,22 @@ def test_production_accepts_non_placeholder_urls() -> None:
     assert settings.environment == "production"
 
 
+def test_runtime_settings_do_not_require_migration_credentials() -> None:
+    settings = make_settings(
+        environment="production",
+        migration_database_url=None,
+        database_url="postgresql+asyncpg://rag_app:real-secret@db.internal:5432/rag",
+        redis_url="redis://:real-secret@redis.internal:6379/0",
+        celery_broker_url="redis://:real-secret@redis.internal:6379/1",
+        celery_result_backend="redis://:real-secret@redis.internal:6379/2",
+    )
+    assert settings.migration_database_url is None
+    with pytest.raises(RuntimeError, match="MIGRATION_DATABASE_URL"):
+        from app.database.session import create_engine
+
+        create_engine(settings, migration=True)
+
+
 def test_settings_repr_omits_credentials() -> None:
     settings = make_settings()
     rendered = repr(settings)

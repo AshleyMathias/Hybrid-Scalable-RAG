@@ -17,7 +17,7 @@ From the repository root:
 Copy-Item .env.example .env
 ```
 
-`.env` is gitignored. Variable names are listed in `.env.example`. The application reads `APP_ENV`, `LOG_LEVEL`, `DATABASE_URL`, `MIGRATION_DATABASE_URL`, `REDIS_URL`, `CELERY_BROKER_URL`, `CELERY_RESULT_BACKEND`, and `DEPENDENCY_CHECK_TIMEOUT_SECONDS`. Both database URLs must use the `postgresql+asyncpg` scheme. `DATABASE_URL` logs in as `rag_app`, which is not a superuser. `MIGRATION_DATABASE_URL` is the table owner and is used only by Alembic. `APP_ENV=production` refuses URLs that still contain `change-me`, `local-dev-only`, or `example`.
+`.env` is gitignored. Variable names are listed in `.env.example`. The application reads `APP_ENV`, `LOG_LEVEL`, `DATABASE_URL`, `REDIS_URL`, `CELERY_BROKER_URL`, `CELERY_RESULT_BACKEND`, and `DEPENDENCY_CHECK_TIMEOUT_SECONDS`. `MIGRATION_DATABASE_URL` is optional at runtime and required by Alembic. Both database URLs must use the `postgresql+asyncpg` scheme when they are set. `DATABASE_URL` logs in as `rag_app`, which is not a superuser. `MIGRATION_DATABASE_URL` is the table owner. `APP_ENV=production` refuses URLs that still contain `change-me`, `local-dev-only`, or `example`.
 
 The running API does not read `X-Organization-Id`. Tenant scope will come from an authenticated session. Migration `0001_rls_foundation` adds `current_organization_id()` for later row-level security policies.
 
@@ -39,7 +39,7 @@ Services:
 
 The published host ports are 5436 and 6380 so this stack does not bind the default PostgreSQL and Redis ports, which are often already in use. Inside Compose, the API and worker still connect to `postgres:5432` and `redis:6379`.
 
-The API container runs `alembic upgrade head` before Uvicorn. The worker container runs Celery against Redis databases 1 (broker) and 2 (results). Redis database 0 is reserved for the API client.
+The `migrate` service runs `alembic upgrade head` with the owner login and exits. The API and worker start only after that container exits successfully. Their environment contains `DATABASE_URL` and does not contain `MIGRATION_DATABASE_URL`. The worker runs Celery against Redis databases 1 (broker) and 2 (results). Redis database 0 is reserved for the API client.
 
 Liveness:
 
