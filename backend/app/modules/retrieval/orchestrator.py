@@ -5,6 +5,7 @@ fuse by rank, then rerank only that candidate pool.
 """
 
 import asyncio
+import math
 from collections.abc import Sequence
 
 from app.modules.retrieval.errors import RetrievalError
@@ -96,19 +97,53 @@ class RetrievalOrchestrator:
         reranked: Sequence[RankedResult],
         top_k: int,
     ) -> list[RankedResult]:
-        allowed = {item.chunk.chunk_id: item.chunk for item in candidates}
+        """Keep the reranker's order and reject output that leaves the pool.
+
+        Each result must be the original chunk object, with the fused score
+        and per-retriever contributions unchanged. Duplicate ids and more
+        than ``top_k`` results are contract violations.
+        """
+
+        allowed = {item.chunk.chunk_id: item for item in candidates}
+        returned = list(reranked)
+        if len(returned) > top_k:
+            raise RetrievalError(
+                "reranker_scope",
+                f"Reranker returned {len(returned)} results, which is above top_k {top_k}.",
+            )
+        seen: set[str] = set()
         output: list[RankedResult] = []
-        for item in list(reranked)[:top_k]:
+        for item in returned:
             original = allowed.get(item.chunk.chunk_id)
             if original is None:
                 raise RetrievalError(
                     "reranker_scope",
                     f"Reranker returned chunk {item.chunk.chunk_id}, which was not a candidate.",
                 )
-            if item.chunk.content != original.content:
+            if item.chunk.chunk_id in seen:
                 raise RetrievalError(
                     "reranker_scope",
-                    f"Reranker altered the content of chunk {item.chunk.chunk_id}.",
+                    f"Reranker returned chunk {item.chunk.chunk_id} more than once.",
                 )
+            seen.add(item.chunk.chunk_id)
+            if item.chunk is not original.chunk:
+                raise RetrievalError(
+                    "reranker_scope",
+                    f"Reranker replaced chunk {item.chunk.chunk_id} with a different object.",
+                )
+            if (
+                item.contributions != original.contributions
+                or item.fused_score != original.fused_score
+            ):
+                raise RetrievalError(
+                    "reranker_scope",
+                    f"Reranker altered ranking metadata for chunk {item.chunk.chunk_id}.",
+                )
+            _require_finite_rerank_score(item.rerank_score)
             output.append(item)
         return output
+
+
+def _require_finite_rerank_score(score: float | None) -> None:
+    if isinstance(score, bool) or not isinstance(score, (int, float)) or not math.isfinite(score):
+        raise RetrievalError("reranker_scope", "Reranker scores must be finite numbers.")

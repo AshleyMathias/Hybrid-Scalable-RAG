@@ -4,6 +4,7 @@ Chunk text lives on ``RetrievedChunk`` only. Candidates and ranked results
 point at that same object.
 """
 
+import math
 from collections.abc import Mapping
 from dataclasses import dataclass, field
 from types import MappingProxyType
@@ -183,6 +184,8 @@ class RetrievalCandidate:
             raise RetrievalError("invalid_configuration", "rank must be at least 1.")
         if isinstance(self.score, bool) or not isinstance(self.score, (int, float)):
             raise RetrievalError("invalid_configuration", "score must be numeric.")
+        if not math.isfinite(self.score):
+            raise RetrievalError("invalid_configuration", "score must be finite.")
 
 
 @dataclass(frozen=True, slots=True)

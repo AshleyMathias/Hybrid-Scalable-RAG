@@ -3,6 +3,20 @@
 Ported from Hybrid-Retrieval-Reranking (MIT, Copyright (c) 2026 Ashley Mathias).
 Recall treats a grade above 0 as relevant when the caller builds that id set.
 nDCG uses graded labels. Grades outside 0..3 are rejected.
+
+Duplicate ids follow the reference formulas:
+
+- Recall counts a ranked id once. ``relevant_ids`` is a set, so a repeated
+  relevant id is one document.
+- Reciprocal rank uses the first relevant hit. A later copy of that id does
+  not change the rank.
+- nDCG adds gain at every ranked position. A relevance mapping has unique
+  keys, so a repeated label keeps one grade. Repeating a ranked id can
+  therefore score above 1. The reference loop does not deduplicate.
+
+An empty ranking, an empty relevant set, an empty relevance mapping, and
+all-zero grades all score 0. A ranking shorter than K is scored from the
+ids that are present. Ideal nDCG still uses up to K grades from the mapping.
 """
 
 import math

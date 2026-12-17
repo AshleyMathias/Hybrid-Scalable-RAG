@@ -1,5 +1,6 @@
 import asyncio
 from collections.abc import Sequence
+from dataclasses import replace
 
 import pytest
 
@@ -17,6 +18,7 @@ from app.modules.retrieval.models import (
     RetrievalQuery,
 )
 from app.modules.retrieval.orchestrator import RetrievalOrchestrator
+from app.modules.retrieval.protocols import Reranker
 from tests.unit.retrieval.helpers import candidate, chunk, query
 
 
@@ -263,6 +265,154 @@ async def test_reranker_cannot_introduce_a_new_chunk() -> None:
 
     with pytest.raises(RetrievalError, match="was not a candidate"):
         await orchestrator.search(query())
+
+
+def _search_with_rerank(reranker: Reranker, *, final_top_k: int = 5):
+    orchestrator = RetrievalOrchestrator(
+        FakeEmbedder(),
+        FakeVectorRetriever(
+            [
+                candidate("a", "vector", 1, 0.4, content="short"),
+                candidate("b", "vector", 2, 0.3, content="a longer passage"),
+            ]
+        ),
+        FakeKeywordRetriever([]),
+        reranker,
+    )
+    return orchestrator.search(
+        query(),
+        RetrievalConfiguration(dense_top_n=2, final_top_k=final_top_k),
+    )
+
+
+@pytest.mark.asyncio
+async def test_reranker_order_keeps_the_original_chunk_and_fusion_metadata() -> None:
+    seen: list[RankedResult] = []
+
+    class ReverseReranker:
+        async def rerank(
+            self,
+            search_query: RetrievalQuery,
+            candidates: Sequence[RankedResult],
+            top_k: int,
+        ) -> list[RankedResult]:
+            del search_query, top_k
+            seen.extend(candidates)
+            ordered = list(reversed(candidates))
+            return [
+                replace(item, rerank_score=float(position), final_rank=position)
+                for position, item in enumerate(ordered, start=1)
+            ]
+
+    result = await _search_with_rerank(ReverseReranker())
+
+    assert [item.chunk.chunk_id for item in result.results] == ["b", "a"]
+    assert result.results[0].chunk is seen[1].chunk
+    assert result.results[1].chunk is seen[0].chunk
+    assert result.results[0].contributions == seen[1].contributions
+    assert result.results[0].fused_score == seen[1].fused_score
+    assert result.results[0].rerank_score == 1.0
+
+
+@pytest.mark.asyncio
+async def test_reranker_cannot_substitute_a_reconstructed_chunk() -> None:
+    class ReconstructedReranker:
+        async def rerank(
+            self,
+            search_query: RetrievalQuery,
+            candidates: Sequence[RankedResult],
+            top_k: int,
+        ) -> list[RankedResult]:
+            del search_query, top_k
+            original = candidates[0]
+            copy = chunk(original.chunk.chunk_id, content=original.chunk.content)
+            return [replace(original, chunk=copy, rerank_score=1.0)]
+
+    with pytest.raises(RetrievalError, match="different object") as caught:
+        await _search_with_rerank(ReconstructedReranker(), final_top_k=1)
+    assert caught.value.code == "reranker_scope"
+
+
+@pytest.mark.asyncio
+async def test_reranker_cannot_return_the_same_chunk_twice() -> None:
+    class DuplicateReranker:
+        async def rerank(
+            self,
+            search_query: RetrievalQuery,
+            candidates: Sequence[RankedResult],
+            top_k: int,
+        ) -> list[RankedResult]:
+            del search_query, top_k
+            item = candidates[0]
+            return [
+                replace(item, rerank_score=1.0, final_rank=1),
+                replace(item, rerank_score=0.5, final_rank=2),
+            ]
+
+    with pytest.raises(RetrievalError, match="more than once") as caught:
+        await _search_with_rerank(DuplicateReranker(), final_top_k=2)
+    assert caught.value.code == "reranker_scope"
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    ("mutate", "match"),
+    [
+        (lambda item: replace(item, contributions=(), rerank_score=1.0), "ranking metadata"),
+        (lambda item: replace(item, fused_score=0.0, rerank_score=1.0), "ranking metadata"),
+    ],
+)
+async def test_reranker_cannot_change_fusion_metadata(mutate, match: str) -> None:
+    class MutatingReranker:
+        async def rerank(
+            self,
+            search_query: RetrievalQuery,
+            candidates: Sequence[RankedResult],
+            top_k: int,
+        ) -> list[RankedResult]:
+            del search_query, top_k
+            return [mutate(candidates[0])]
+
+    with pytest.raises(RetrievalError, match=match):
+        await _search_with_rerank(MutatingReranker(), final_top_k=1)
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("score", [float("nan"), float("inf"), float("-inf"), True, None])
+async def test_reranker_scores_must_be_finite_numbers(score: float | None) -> None:
+    class ScoredReranker:
+        async def rerank(
+            self,
+            search_query: RetrievalQuery,
+            candidates: Sequence[RankedResult],
+            top_k: int,
+        ) -> list[RankedResult]:
+            del search_query, top_k
+            return [replace(candidates[0], rerank_score=score)]
+
+    with pytest.raises(RetrievalError, match="finite") as caught:
+        await _search_with_rerank(ScoredReranker(), final_top_k=1)
+    assert caught.value.code == "reranker_scope"
+
+
+@pytest.mark.asyncio
+async def test_reranker_cannot_return_more_results_than_top_k() -> None:
+    class OverflowReranker:
+        async def rerank(
+            self,
+            search_query: RetrievalQuery,
+            candidates: Sequence[RankedResult],
+            top_k: int,
+        ) -> list[RankedResult]:
+            del search_query, top_k
+            return [
+                replace(item, rerank_score=1.0, final_rank=position)
+                for position, item in enumerate(candidates, start=1)
+            ]
+
+    with pytest.raises(RetrievalError, match="above top_k") as caught:
+        await _search_with_rerank(OverflowReranker(), final_top_k=1)
+    assert caught.value.code == "reranker_scope"
 
 
 def test_orchestrator_module_does_not_import_vendor_clients() -> None:
