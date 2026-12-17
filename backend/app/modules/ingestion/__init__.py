@@ -1,1 +1,1 @@
-"""Ingestion module. Parsing and indexing are not implemented in this phase."""
+"""Ingestion job history and the outbox. Parsing and workers are later phases."""

@@ -10,12 +10,28 @@ from sqlalchemy.ext.asyncio import async_engine_from_config
 
 from app.core.config import get_settings
 from app.database.base import Base
+from app.modules.documents.orm import ChunkRow, DocumentRow
+from app.modules.identity.orm import OrganizationRow, UserRow
+from app.modules.ingestion.orm import IngestionJobRow, OutboxEventRow
+from app.modules.knowledge.orm import KnowledgeBaseRow
+
+_REGISTERED_TABLES = (
+    OrganizationRow,
+    UserRow,
+    KnowledgeBaseRow,
+    DocumentRow,
+    ChunkRow,
+    IngestionJobRow,
+    OutboxEventRow,
+)
 
 config = context.config
 if config.config_file_name is not None:
     fileConfig(config.config_file_name)
 
 target_metadata = Base.metadata
+if not _REGISTERED_TABLES:
+    raise RuntimeError("Document tables were not imported.")
 config.set_main_option("sqlalchemy.url", str(get_settings().database_url))
 
 

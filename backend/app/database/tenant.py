@@ -12,6 +12,18 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 _SET_ORGANIZATION = text("SELECT set_config('app.organization_id', :organization_id, true)")
 _CURRENT_ORGANIZATION = text("SELECT current_organization_id()")
+_ASSUME_APPLICATION_ROLE = text("SET LOCAL ROLE rag_app")
+APPLICATION_ROLE = "rag_app"
+
+
+async def assume_application_role(session: AsyncSession) -> None:
+    """Use the non-owner role for the rest of this transaction.
+
+    The migration role is a superuser and bypasses row-level security.
+    SET LOCAL resets at commit, so a pooled connection cannot keep the role.
+    """
+
+    await session.execute(_ASSUME_APPLICATION_ROLE)
 
 
 async def bind_organization(session: AsyncSession, organization_id: UUID) -> None:

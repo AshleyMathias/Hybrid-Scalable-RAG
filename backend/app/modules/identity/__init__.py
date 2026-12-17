@@ -1,1 +1,1 @@
-"""Identity module. Authentication is intentionally not implemented in this phase."""
+"""Identity rows required by document foreign keys. Authentication is not implemented."""

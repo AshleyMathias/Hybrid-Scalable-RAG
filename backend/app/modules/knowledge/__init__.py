@@ -1,1 +1,1 @@
-"""Knowledge-base module. Reserved for a later phase."""
+"""Knowledge-base persistence. There is no knowledge-base API in this phase."""

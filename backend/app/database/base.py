@@ -1,4 +1,4 @@
-"""SQLAlchemy declarative base. Tenant tables arrive in later migrations."""
+"""SQLAlchemy declarative base. Table modules register themselves on import."""
 
 from sqlalchemy.orm import DeclarativeBase
 

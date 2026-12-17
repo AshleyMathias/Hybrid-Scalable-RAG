@@ -18,40 +18,6 @@ BACKEND_ROOT = Path(__file__).resolve().parents[2]
 pytestmark = pytest.mark.integration
 
 
-@pytest.fixture(scope="module")
-def services_ready() -> None:
-    import asyncio
-
-    from redis.asyncio import Redis
-
-    async def probe() -> None:
-        engine = create_engine(get_settings())
-        client = Redis.from_url(str(get_settings().redis_url), socket_connect_timeout=1)
-        try:
-            async with engine.connect() as connection:
-                await connection.execute(text("SELECT 1"))
-            if not await client.ping():
-                raise ConnectionError("Redis ping was not acknowledged")
-        finally:
-            await client.aclose()
-            await engine.dispose()
-
-    try:
-        asyncio.run(probe())
-    except Exception as exc:
-        pytest.skip(f"PostgreSQL or Redis is not reachable ({type(exc).__name__})")
-
-    for _ in range(2):
-        completed = subprocess.run(
-            [sys.executable, "-m", "alembic", "upgrade", "head"],
-            cwd=BACKEND_ROOT,
-            check=False,
-            capture_output=True,
-            text=True,
-        )
-        assert completed.returncode == 0, completed.stderr
-
-
 def test_alembic_upgrade_is_repeatable(services_ready: None) -> None:
     for _ in range(2):
         completed = subprocess.run(

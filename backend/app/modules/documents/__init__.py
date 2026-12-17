@@ -1,1 +1,1 @@
-"""Document metadata module. Reserved for a later phase."""
+"""Document metadata, chunk text, and the document state machine."""
